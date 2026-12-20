@@ -1,0 +1,6 @@
+{
+  "uuid": "bcn-wallpaper@leandro",
+  "name": "Barcelona en vivo como fondo",
+  "description": "Manda la ventana BCN-WALLPAPER al fondo del escritorio, en todos los espacios de trabajo y fuera de Alt+Tab y Actividades",
+  "shell-version": ["50"]
+}

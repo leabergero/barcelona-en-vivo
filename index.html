@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barcelona en vivo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
+<script src="metro.js"></script>
+<script src="nitbus.js"></script>
+<script src="rail.js"></script>
+<script src="av.js"></script>
+<style>
+  :root { --bg:#121417; --panel:#1b1e23; --line:#2a2e35; --fg:#e6e6e6; --dim:#8b929c; --acc:#e5383b; }
+  * { box-sizing: border-box; }
+  html { overflow:hidden; }   /* sin barras de desplazamiento: el panel lateral tiene su propio scroll */
+  body { overflow:hidden; margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); display:flex; height:100vh; }
+  #map { flex:1; background:#0b0c0e; }
+  body.nopanel aside { display:none; }
+  #weather { position:absolute; bottom:72px; right:10px; z-index:1000; text-align:right; background:#121417cc; border:1px solid var(--line);
+             border-radius:10px; padding:8px 12px; pointer-events:none; }
+  body:not(.nopanel) #weather { right:392px; }
+  #rose { position:absolute; right:28px; bottom:178px; width:190px; height:190px; z-index:999; pointer-events:none; opacity:.4;
+          filter:drop-shadow(0 0 4px #000); }
+  body:not(.nopanel) #rose { right:410px; }
+  .wx-main { font-size:30px; font-weight:600; line-height:1.1; }
+  #lockBtn { position:absolute; bottom:28px; right:10px; z-index:1000; font-size:16px; }
+  body:not(.nopanel) #lockBtn { right:392px; }
+  #lockBtn.on { border-color:var(--acc); }
+  #panelBtn { position:absolute; top:10px; right:10px; z-index:1000; }
+  body:not(.nopanel) #panelBtn { right:392px; }
+  aside { width:380px; overflow-y:auto; border-left:1px solid var(--line); padding:12px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  h1 { font-size:18px; margin:0; }
+  button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; }
+  button:hover { border-color:var(--dim); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
+  section h2 { font-size:14px; margin:0 0 6px; display:flex; justify-content:space-between; }
+  section h2 small { color:var(--dim); font-weight:normal; }
+  .err { color:#ff8a8a; }
+  .dim { color:var(--dim); }
+  .big { font-size:22px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:2px 4px; border-bottom:1px solid var(--line); }
+  td.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .mline { color:#fff; font-weight:700; border:0; border-radius:4px; padding:2px 7px; margin:2px; transition:opacity .15s; }
+  .plane { width:16px; height:16px; filter:drop-shadow(0 0 2px #000); }
+  .plane svg { display:block; }
+  .lbadge { font:700 11px/14px system-ui, sans-serif; padding:0 4px; border-radius:3px; white-space:nowrap; box-shadow:0 0 0 1px #000c, 0 1px 3px #000; transform:translate(-50%,-50%); display:inline-block; }
+  .lbadge.rail { border-radius:7px; }
+  .lbadge { cursor:pointer; }
+  .poi { transform:translate(-5px,-5px); white-space:nowrap; pointer-events:none; font:600 12px system-ui, sans-serif; color:#fff; text-shadow:0 0 3px #000, 0 0 2px #000; }
+  .town { display:inline-block; transform:translate(-50%,-50%); white-space:nowrap; pointer-events:none; font:600 11px system-ui, sans-serif; letter-spacing:.22em;
+          text-transform:uppercase; color:#d8cfb6; opacity:.75; text-shadow:0 0 3px #000, 0 0 6px #000; }
+  .town small { font-size:9px; letter-spacing:.05em; opacity:.7; text-transform:none; }
+  .area { display:inline-block; transform:translate(-50%,-50%); white-space:nowrap; pointer-events:none; font:italic 500 13px Georgia, serif; letter-spacing:.35em;
+          color:#d8cfb6; opacity:.45; text-shadow:0 0 4px #000; }
+  .poi i { display:inline-block; width:10px; height:10px; border-radius:50%; background:#fff; box-shadow:0 0 0 2px #000, 0 0 6px #fffa; vertical-align:-1px; margin-right:4px; }
+  .chip { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+  dialog { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:10px; width:min(560px, 95vw); }
+  dialog::backdrop { background:#000a; }
+  dialog fieldset { border:1px solid var(--line); border-radius:8px; margin:0 0 10px; }
+  dialog label { display:block; margin:4px 0; }
+  dialog input[type=text], dialog input[type=number], dialog select { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:5px; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--panel); color:var(--fg); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<button id="panelBtn" title="Mostrar/ocultar panel">☰</button>
+<div id="weather" hidden></div>
+<svg id="rose" viewBox="-100 -100 200 200"></svg>
+<button id="lockBtn" title="Bloquear/desbloquear zoom y movimiento del mapa">🔓</button>
+<aside>
+  <header><h1>Barcelona en vivo</h1><button id="cfgBtn">⚙ Configuración</button></header>
+  <div id="panels"></div>
+</aside>
+
+<dialog id="cfg">
+  <form method="dialog" id="cfgForm">
+    <h2>Configuración</h2>
+    <div id="cfgServices"></div>
+    <fieldset><legend>Fondo de pantalla</legend>
+      <label><input type="checkbox" name="wallpaper"> Usar como fondo de pantalla en vivo</label>
+      <div class="dim" id="wpHint">Necesita server.py y la extensión de GNOME «bcn-wallpaper@leandro».</div>
+    </fieldset>
+    <fieldset><legend>General</legend>
+      <label>Actualizar cada (segundos) <input type="number" name="refresh" min="15"></label>
+      <label>Tema del mapa <select name="theme"></select></label>
+    </fieldset>
+    <menu style="display:flex;gap:8px;justify-content:flex-end;padding:0">
+      <button value="cancel">Cancelar</button><button value="ok" id="cfgSave">Guardar</button>
+    </menu>
+  </form>
+</dialog>
+
+<script>
+const GRAN_VIA_DEG = 44.7;   // ajusta este valor si quieres afinar el giro
+const DEFAULTS = {
+  refresh: 60, theme: 'oscuro',
+  on: { vias:true, metro:true, bicing:true, trafico:true, renfe:true, fgc:true, metrovivo:true, lineas:true, poi:true, localidades:true, buses:true, nitbus:true, aviones:true, barcos:true, tmb:true, endolla:true, aire:true, tiempo:true },
+  bicingStations: '388,71,381,59',
+  tmbAppId: '', tmbAppKey: '', tmbStops: '', metroHidden: [],   // claves TMB vacías: las da server.py desde ~/.config/bcn-panel/tmb.json (o escríbelas en Configuración)
+};
+const cfg = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem('bcn-cfg') || '{}'));
+cfg.on = Object.assign({}, DEFAULTS.on, cfg.on);
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
+async function get(url, tries = 3) {   // Open Data BCN responde 503 a ratos: reintenta
+  const r = await fetch(url);
+  if (r.status >= 500 && tries > 1) { await new Promise(ok => setTimeout(ok, 1500)); return get(url, tries - 1); }
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r;
+}
+const getJSON = url => get(url).then(r => r.json()), getText = url => get(url).then(r => r.text());
+const weatherBox = document.getElementById('weather');
+// Código WMO de Open-Meteo → icono
+const wxIcon = c => c === 0 ? '☀️' : c <= 2 ? '🌤️' : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 67 ? '🌧️' : c <= 77 ? '❄️' : c <= 82 ? '🌦️' : '⛈️';
+const lineGroup = l => String(l).replace(/[NS]$/, '');   // L9N/L9S → L9
+const metroHidden = l => cfg.metroHidden.includes(lineGroup(l));
+function tmbAuth() {
+  if (!cfg.tmbAppId || !cfg.tmbAppKey) throw new Error('Falta app_id / app_key de TMB en Configuración');
+  return `app_id=${encodeURIComponent(cfg.tmbAppId)}&app_key=${encodeURIComponent(cfg.tmbAppKey)}`;
+}
+const dot = (lat, lon, color, r = 5) => L.circleMarker([lat, lon], { radius:r, color, fillColor:color, fillOpacity:.85, weight:1 });
+
+// Girado para que la Gran Via de les Corts Catalanes quede horizontal (va a ~44,7° del este, de pl. Espanya a Glòries)
+const map = L.map('map', { zoomControl:false, rotate:true, bearing:GRAN_VIA_DEG, rotateControl:false, touchRotate:false, shiftKeyRotate:false })
+  .setView([41.392, 2.165], 13);   // vista de arranque fija (centro, zoom 13 y giro GRAN_VIA_DEG): no se guarda al mover el mapa, siempre vuelve aquí
+map.createPane('metro', map.getPane('rotatePane')).style.zIndex = 350;   // metro por debajo de tráfico, trenes y puntos
+// Mapa base solo con líneas: sin nombres de calles ni etiquetas
+// Temas del mapa: fondo de Esri + filtro CSS sobre las teselas
+const THEMES = {
+  oscuro: { name:'Oscuro', base:'World_Dark_Gray_Base', filter:'brightness(.55) contrast(1.15)' },
+  gris:   { name:'Gris',   base:'World_Dark_Gray_Base', filter:'none' },
+  claro:  { name:'Claro',  base:'World_Light_Gray_Base', filter:'none' },
+};
+const tiles = L.tileLayer('', { attribution:'© Esri', maxNativeZoom:14, maxZoom:18 }).addTo(map);   // desde zoom 15 Esri pinta nombres de calles: se amplía la de zoom 14
+function applyTheme() {
+  const t = THEMES[cfg.theme] ?? THEMES.oscuro;
+  tiles.setUrl(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${t.base}/MapServer/tile/{z}/{y}/{x}`);
+  map.getPane('tilePane').style.filter = t.filter;
+}
+applyTheme();
+
+// Rosa de los vientos de marca de agua, al estilo de las cartas portulanas: flor de lis al norte, cruz al este.
+// Se gira con el mapa, así que el norte de la rosa es el norte real.
+{
+  const X = (a, r) => (Math.sin(a * Math.PI / 180) * r).toFixed(1), Y = (a, r) => (-Math.cos(a * Math.PI / 180) * r).toFixed(1);
+  const pt = (a, r) => X(a, r) + ',' + Y(a, r);
+  const point = (a, len, w, side) => `<polygon points="0,0 ${pt(a, len)} ${pt(a - side, w)}" fill="#8a7650"/><polygon points="0,0 ${pt(a, len)} ${pt(a + side, w)}" fill="#efe3c4"/>`;
+  let g = '<g stroke="#efe3c4" stroke-width=".6" fill="none"><circle r="80"/><circle r="74"/><circle r="30"/>';
+  for (let a = 0; a < 360; a += 11.25) g += `<line x1="${X(a, 74)}" y1="${Y(a, 74)}" x2="${X(a, a % 45 ? 77 : 80)}" y2="${Y(a, a % 45 ? 77 : 80)}"/>`;
+  g += '</g><g stroke="#3b3225" stroke-width=".4">';
+  for (let a = 22.5; a < 360; a += 45) g += point(a, 46, 8, 22.5);   // 8 vientos menores
+  for (let a = 45; a < 360; a += 90) g += point(a, 62, 11, 45);       // colaterales
+  for (let a = 0; a < 360; a += 90) g += point(a, 76, 14, 45);        // cardinales
+  g += '</g><circle r="5" fill="#efe3c4" stroke="#3b3225" stroke-width=".6"/>';
+  g += '<g fill="#efe3c4" stroke="#3b3225" stroke-width=".5">'   // flor de lis
+     + '<path d="M0,-99 C5,-93 6,-87 0,-81 C-6,-87 -5,-93 0,-99Z"/>'
+     + '<path d="M1,-84 C6,-92 14,-91 12,-84 C10,-80 5,-82 4,-84Z"/><path d="M-1,-84 C-6,-92 -14,-91 -12,-84 C-10,-80 -5,-82 -4,-84Z"/>'
+     + '<rect x="-7" y="-82" width="14" height="2.5"/></g>'
+     + '<g stroke="#efe3c4" stroke-width="2.2"><line x1="84" y1="0" x2="96" y2="0"/><line x1="90" y1="-6" x2="90" y2="6"/></g>';   // cruz de levante
+  g += '<g fill="#efe3c4" font-family="Georgia, \'Times New Roman\', serif" font-style="italic" font-size="15" text-anchor="middle">'
+     + `<text x="0" y="96">S</text><text x="-90" y="5">O</text></g>`;
+  const rose = document.getElementById('rose');
+  rose.innerHTML = g;
+  const orient = () => rose.style.transform = `rotate(${map.getBearing?.() ?? 0}deg)`;
+  orient(); map.on('rotate', orient);
+}
+
+// Cada servicio: nombre, campos de configuración y refresh(layer) que devuelve el HTML de su panel.
+const POI = [['Tibidabo', 41.4219, 2.1190], ['Torre Glòries', 41.4034, 2.1895], ['Torres Mapfre i Arts', 41.3873, 2.1966],
+  ['Sagrada Família', 41.4036, 2.1744], ['Pl. Catalunya', 41.3870, 2.1701], ['Pl. Espanya', 41.3750, 2.1492],
+  ['Estació de Sants', 41.3792, 2.1400], ['Arc de Triomf', 41.3911, 2.1806], ['Fòrum', 41.4110, 2.2210], ['Hospital de Bellvitge', 41.3445, 2.1019],
+  ['Búnquers del Carmel', 41.4189, 2.1619], ['La Maquinista', 41.4405, 2.1983], ['Park Güell', 41.4145, 2.1527]];
+// Terminales "nudo" (Pl. Catalunya, Pl. Espanya, França…): donde acaban 3+ líneas a menos de 800 m. Ahí no se etiqueta: no dice adónde va el tren.
+const RAIL_ENDS = RAIL.flatMap(r => [r.pts[0], r.pts[r.pts.length - 1]].map(p => [r.line, p]));
+const isHub = (line, p) => RAIL_ENDS.filter(([l, q]) => l !== line && L.latLng(p).distanceTo(q) < 800).length >= 3;
+// Foco al tocar una etiqueta: 1.er toque solo esa línea y sus trenes; 2.º además las que la cruzan o comparten vía
+// (a menos de ~150 m); 3.º todo otra vez. Mientras hay foco no se dibujan buses ni trenes de otras líneas.
+let focus = null;
+const shown = name => !focus || focus.has(name);
+const trainShown = line => !focus || [...focus].some(n => lineGroup(n) === lineGroup(line));   // Renfe dice "R2" para R2, R2N y R2S
+const GEOM = new Map();
+for (const r of RAIL) GEOM.set(r.line, [...(GEOM.get(r.line) ?? []), ...r.pts]);
+for (const f of METRO.features) { const n = lineGroup(f.properties.line); GEOM.set(n, [...(GEOM.get(n) ?? []), ...f.geometry.coordinates.map(([lon, lat]) => [lat, lon])]); }
+function setFocus(name) {
+  if (name == null || (focus?.main === name && focus.stage === 2)) focus = null;
+  else if (focus?.main !== name) { focus = new Set([name]); focus.main = name; focus.stage = 1; }
+  else {
+    const C = .001, key = (a, b) => a + ',' + b, cells = new Set();   // ponytail: rejilla de ~110 m; dos vías paralelas a <~150 m cuentan como combinación
+    for (const [lat, lon] of GEOM.get(name)) cells.add(key(Math.floor(lat / C), Math.floor(lon * .75 / C)));
+    focus = new Set([name]); focus.main = name; focus.stage = 2;
+    for (const [n, pts] of GEOM) if (n !== name && pts.some(([lat, lon]) => { const a = Math.floor(lat / C), b = Math.floor(lon * .75 / C);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (cells.has(key(a + i, b + j))) return true; })) focus.add(n);
+  }
+  for (const id of ['vias', 'metro', 'lineas']) refreshAll(false, id);
+  refreshAll(true);   // trenes y buses en vivo, filtrados
+}
+// Localidades de referencia alrededor de Barcelona (solo las que caen en la vista de arranque y orientan)
+// Localidades de referencia fuera de Barcelona: solo se nombran cuando caen dentro de la pantalla (al alejar el zoom)
+const TOWNS = [['Sant Cugat', 41.4723, 2.0864], ['Rubí', 41.4936, 2.0326], ['Terrassa', 41.5632, 2.0089], ['Sabadell', 41.5433, 2.1094],
+  ['Granollers', 41.6083, 2.2870], ['Mataró', 41.5381, 2.4445], ['Girona', 41.9794, 2.8214], ['Manresa', 41.7251, 1.8266],
+  ['Martorell', 41.4746, 1.9306], ['Lleida', 41.6176, 0.6200], ['Tarragona', 41.1189, 1.2445], ['Sitges', 41.2372, 1.8059],
+  ['Castelldefels', 41.2800, 1.9767]];
+const AREAS = [['Serra de Collserola', 41.4020, 2.0980]];   // nombres de paraje, dentro del mapa
+function townSpots() {   // → [{ name, km, x, y (ancla), cx (centro, para colisiones), w, al: c|l|r, ang? }]
+  const { x:W, y:H } = map.getSize(), c = L.point(W / 2, H / 2), out = [];
+  const BCN = L.latLng(41.3874, 2.1686), E = 14, MT = 48, MB = 230;   // borde, barra superior, clima y rosa abajo
+  for (const [name, lat, lon] of TOWNS) {
+    const p = map.latLngToContainerPoint([lat, lon]), km = Math.round(BCN.distanceTo([lat, lon]) / 1000);
+    const w = name.length * 10 + (String(km).length + 4) * 6 + 6;
+    if (p.x > w && p.x < W - w && p.y > MT && p.y < H - MB) { out.push({ name, km, x:p.x, y:p.y, cx:p.x, w, al:'c' }); continue; }
+    const d = p.subtract(c), tx = d.x ? ((d.x > 0 ? W - E : E) - c.x) / d.x : 1e9, ty = d.y ? ((d.y > 0 ? H - MB : MT) - c.y) / d.y : 1e9;
+    const side = tx < ty, t = Math.min(tx, ty), s = { name, km, w, ang:Math.atan2(d.y, d.x) * 180 / Math.PI };
+    const place = off => {
+      if (side) { s.al = d.x > 0 ? 'r' : 'l'; s.x = d.x > 0 ? W - E : E; s.y = Math.min(H - MB, Math.max(MT, c.y + d.y * t + off)); s.cx = s.x + (d.x > 0 ? -w / 2 : w / 2); }
+      else { s.al = 'c'; s.y = c.y + d.y * t; s.x = Math.min(W - E - w / 2, Math.max(E + w / 2, c.x + d.x * t + off)); s.cx = s.x; }
+    };
+    place(0);
+    for (let k = 1; k < 40 && out.some(o => Math.abs(o.cx - s.cx) < (o.w + s.w) / 2 + 8 && Math.abs(o.y - s.y) < 20); k++)
+      place((side ? 22 : 40) * Math.ceil(k / 2) * (k % 2 ? 1 : -1));
+    out.push(s);
+  }
+  return out;
+}
+const SERVICES = {
+  vias: {
+    name:'🛤 Vías de tren (Rodalies y FGC)', fields:[],
+    async refresh(layer) {
+      for (const r of RAIL) if (shown(r.line))
+        L.polyline(r.pts, { pane:'metro', color:r.color, weight:2, opacity:.8 }).bindPopup(`<b>${esc(r.op)} ${esc(r.line)}</b>`).addTo(layer);
+      const chips = op => RAIL.filter(r => r.op === op).map(r => `<span class="chip" style="background:${r.color}" title="${esc(r.line)}"></span>`).join('');
+      return `<div>Rodalies ${chips('Rodalies')}</div><div>FGC ${chips('FGC')}</div>`;
+    },
+  },
+
+  metro: {
+    name:'🚇 Líneas de metro (TMB)', fields:[],
+    async refresh(layer) {
+      L.geoJSON(METRO, { pane:'metro', style: f => ({ color:f.properties.color, weight:2.5, opacity:.9 }),
+        filter: f => !metroHidden(f.properties.line) && shown(lineGroup(f.properties.line)),
+        onEachFeature: (f, l) => l.bindPopup(`<b>${esc(f.properties.line)}</b> ${esc(f.properties.name)}`) }).addTo(layer);
+      const seen = new Map(METRO.features.map(f => [lineGroup(f.properties.line), f.properties.color]));
+      return [...seen].map(([l, c]) => `<button class="mline" data-line="${esc(l)}" title="Mostrar/ocultar ${esc(l)}" style="background:${c};opacity:${metroHidden(l) ? .25 : 1}">${esc(l)}</button>`).join('')
+        + '<div class="dim">Toca una línea para ocultarla o mostrarla</div>';
+    },
+  },
+
+  lineas: {
+    name:'🏷 Etiquetas de línea en los extremos', fields:[],
+    async refresh(layer) {
+      // Cada línea visible recibe su etiqueta donde entra/sale de la pantalla (o en su terminal);
+      // si choca con otra, se desliza por la vía hacia dentro hasta encontrar hueco.
+      const { x:W, y:H } = map.getSize(), M = 22, TOP = 40;
+      const placed = [...(cfg.on.poi ? POI.map(([name, lat, lon]) => { const p = map.latLngToContainerPoint([lat, lon]), w = name.length * 7 + 20; return { x:p.x - 5 + w / 2, y:p.y, w }; }) : []),
+        ...(cfg.on.localidades ? townSpots().filter(t => t.ang == null).map(t => ({ x:t.cx, y:t.y, w:t.w })) : [])];   // no tapar los lugares
+      const inside = p => p.x > M && p.x < W - M && p.y > TOP && p.y < H - M;
+      const free = (x, y, w) => placed.every(r => Math.abs(r.x - x) > (r.w + w) / 2 + 2 || Math.abs(r.y - y) > 17);
+      const light = c => { const n = parseInt(c.slice(1), 16); return (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 160; };
+      const lines = [];
+      if (cfg.on.vias) for (const r of RAIL) if (shown(r.line)) lines.push({ name:r.line, color:r.color, kind:'rail', ll:r.pts });
+      if (cfg.on.metro) for (const f of METRO.features) if (!metroHidden(f.properties.line) && shown(lineGroup(f.properties.line)))
+        lines.push({ name:lineGroup(f.properties.line), color:f.properties.color, kind:'metro', ll:f.geometry.coordinates.map(([lon, lat]) => [lat, lon]) });
+      let n = 0;
+      for (const l of lines) {
+        const px = l.ll.map(p => map.latLngToContainerPoint(p)), vis = px.filter(inside);
+        if (!vis.length) continue;
+        const w = l.name.length * 7 + 10;
+        // Cada extremo: donde la vía sale de pantalla o su terminal. Rodalies/FGC: sin etiqueta en terminales "nudo" (salvo que no tenga otra)
+        const ends = [[vis, l.ll[0]], [vis.slice().reverse(), l.ll[l.ll.length - 1]]];
+        const keep = ends.filter(([path, term]) => l.kind !== 'rail' || !inside(map.latLngToContainerPoint(term)) || !isHub(l.name, term));
+        for (const [path] of keep.length ? keep : ends.slice(0, 1)) {
+          // al costado de la vía: en dos columnas que la flanquean, avanzando por ella hacia dentro hasta encontrar hueco
+          let spot = path[0], t = 0, i = 0;
+          for (let step = 0; step < 30 && i < path.length - 1; step++, t += 9) {
+            while (i < path.length - 1 && path[i + 1].distanceTo(path[0]) < t) i++;
+            const p0 = path[i], q = path.slice(i).find(p => p.distanceTo(p0) > 20) ?? path[path.length - 1];
+            const len = q.distanceTo(p0) || 1, nx = -(q.y - p0.y) / len, ny = (q.x - p0.x) / len;
+            const off = Math.abs(nx) * w / 2 + Math.abs(ny) * 8 + 5;
+            const c = [1, -1].map(sd => L.point(p0.x + nx * off * sd, p0.y + ny * off * sd)).find(c => inside(c) && free(c.x, c.y, w));
+            if (c) { spot = c; break; }
+          }
+          placed.push({ x:spot.x, y:spot.y, w });
+          L.marker(map.containerPointToLatLng(spot), { keyboard:false, zIndexOffset:2000, icon: L.divIcon({ className:'', iconSize:[0, 0],
+            html:`<span class="lbadge ${l.kind}" style="background:${l.color};color:${light(l.color) ? '#111' : '#fff'}">${esc(l.name)}</span>` }) }).on('click', () => setFocus(l.name)).addTo(layer);
+          n++;
+        }
+      }
+      return `${n} etiquetas en pantalla` + (focus ? ` · ${esc(focus.main)}${focus.stage === 2 ? ' y sus combinaciones (toca otra vez para ver todo)' : ' (toca otra vez para ver sus combinaciones)'}` : '');
+    },
+  },
+
+  localidades: {
+    name:'🏙 Localidades de referencia', fields:[],
+    async refresh(layer) {
+      const mk = (ll, html) => L.marker(ll, { interactive:false, keyboard:false, zIndexOffset:-1000, icon: L.divIcon({ className:'', iconSize:[0, 0], html }) }).addTo(layer);
+      for (const [name, lat, lon] of AREAS) mk([lat, lon], `<div class="area">${esc(name)}</div>`);
+      for (const t of townSpots().filter(t => t.al === 'c' && t.ang == null))   // solo las que están en pantalla, en su sitio
+        mk(map.containerPointToLatLng([t.x, t.y]), `<div class="town" style="transform:translate(${t.al === 'l' ? '0' : t.al === 'r' ? '-100%' : '-50%'},-50%)">${esc(t.name)} <small>${t.km} km</small></div>`);
+      return TOWNS.map(t => t[0]).join(' · ');
+    },
+  },
+
+  poi: {
+    name:'📍 Lugares destacados', fields:[],
+    async refresh(layer) {
+      for (const [name, lat, lon] of POI)
+        L.marker([lat, lon], { interactive:false, keyboard:false, zIndexOffset:3000, icon: L.divIcon({ className:'', iconSize:[0, 0], html:`<div class="poi"><i></i>${esc(name)}</div>` }) }).addTo(layer);
+      return POI.map(p => p[0]).join(' · ');
+    },
+  },
+
+  bicing: {
+    name:'🚲 Bicing', fields:[['bicingStations','Mis paradas (separadas por coma)']],
+    async refresh(layer) {
+      const B = 'https://barcelona.publicbikesystem.net/customer/gbfs/v2/en/';
+      this.meta ??= await Promise.all([getJSON(B+'station_information'), getJSON(B+'vehicle_types')]).then(([i, t]) => ({
+        info: new Map(i.data.stations.map(s => [s.station_id, s])),
+        ebike: new Set(t.data.vehicle_types.filter(v => v.form_factor === 'bicycle' && v.propulsion_type.startsWith('electric')).map(v => v.vehicle_type_id)),
+      }));
+      const status = (await getJSON(B+'station_status')).data.stations;
+      const count = s => { let e = 0, m = 0; for (const v of s.vehicle_types_available ?? []) this.meta.ebike.has(v.vehicle_type_id) ? e += v.count : m += v.count; return { e, m, d: s.num_docks_available }; };
+      const byId = new Map();
+      for (const s of status) {
+        const i = this.meta.info.get(s.station_id); if (!i) continue;
+        const c = count(s); byId.set(s.station_id, c);
+        dot(i.lat, i.lon, c.e === 0 ? '#555' : c.e < 3 ? '#f4a261' : '#2a9d8f', 4)
+          .bindPopup(`<b>#${esc(s.station_id)} ${esc(i.name)}</b><br>⚡ ${c.e} eléctricas · 🚲 ${c.m} mecánicas · 🅿 ${c.d} anclajes`).addTo(layer);
+      }
+      const rows = list(cfg.bicingStations).map(id => { const c = byId.get(id), i = this.meta.info.get(id);
+        return `<tr><td>#${esc(id)} <span class="dim">${esc(i?.name ?? '¿?')}</span></td><td class="n">⚡${c?.e ?? '?'}</td><td class="n">🚲${c?.m ?? '?'}</td><td class="n">🅿${c?.d ?? '?'}</td></tr>`; }).join('');
+      return `<table>${rows}</table><div class="dim">Mapa: verde ≥3 eléctricas, naranja 1-2, gris 0</div>`;
+    },
+  },
+
+  trafico: {
+    name:'🚦 Tráfico', fields:[],
+    STATES: { 1:['Muy fluido','#2a9d8f'], 2:['Fluido','#8ac926'], 3:['Denso','#f4a261'], 4:['Muy denso','#e76f51'], 5:['Congestión','#d62828'], 6:['Cortado','#9d4edd'] },
+    async refresh(layer) {
+      const base = 'https://opendata-ajuntament.barcelona.cat/data/dataset/';
+      this.geo ??= Object.fromEntries((await getText(base+'1090983a-1c40-4609-8620-14ad49aae3ab/resource/1d6c814c-70ef-4147-aa16-a49ddb952f72/download'))
+        .split('\n').slice(1).map(l => l.match(/^(\d+),"(.*)","(.*)"/)).filter(Boolean)
+        .map(([, id, desc, co]) => { const n = co.split(',').map(Number), pts = [];
+          for (let k = 0; k + 1 < n.length; k += 2) pts.push([n[k+1], n[k]]); return [id, { desc, pts }]; }));
+      const dat = await getText(base+'8319c2b1-4c21-4962-9acd-6db4c5ff1148/resource/2d456eb5-4ea6-4f68-9794-2f3f1a58a933/download');
+      const tally = {};
+      for (const l of dat.trim().split('\n')) {
+        const [id, , now] = l.split('#'), st = this.STATES[now], g = this.geo[id];
+        if (!st || !g) continue;
+        tally[now] = (tally[now] || 0) + 1;
+        L.polyline(g.pts, { color:st[1], weight:3, opacity:.6, dashArray:'6 4' }).bindPopup(`${esc(g.desc)}<br><b>${st[0]}</b>`).addTo(layer);
+      }
+      return '<table>' + Object.entries(this.STATES).map(([k, [n, c]]) =>
+        `<tr><td><span class="chip" style="background:${c}"></span>${n}</td><td class="n">${tally[k] || 0} tramos</td></tr>`).join('') + '</table>';
+    },
+  },
+
+  renfe: {
+    name:'🚆 Rodalies (Renfe) en vivo', fields:[], live:true,
+    async refresh() {
+      if (!location.protocol.startsWith('http')) throw new Error('Renfe no permite CORS: abre el panel con server.py');
+      const ents = (await getJSON('/proxy/renfe')).entity ?? [];
+      // ponytail: filtro por caja geográfica del área de Barcelona; el feed es de toda España
+      const here = ents.filter(e => { const p = e.vehicle?.position; return p && p.latitude > 41.1 && p.latitude < 41.95 && p.longitude > 1.4 && p.longitude < 2.9; });
+      const lines = {};
+      moveTrains('renfe', here.map(e => {
+        const v = e.vehicle, label = v.vehicle?.label ?? v.trip?.tripId ?? '?', line = label.split('-')[0];
+        lines[line] = (lines[line] || 0) + 1;
+        return { line, key: v.vehicle?.id ?? e.id, lat: v.position.latitude, lon: v.position.longitude, color: '#f77f00',
+                 popup: `<b>${esc(label)}</b><br>${esc(v.currentStatus ?? '')} ${esc(v.stopId ?? '')}` };
+      }));
+      return `<div class="big">${here.length} trenes</div><div class="dim">${Object.entries(lines).sort().map(([l, n]) => `${esc(l)}: ${n}`).join(' · ') || 'Sin trenes circulando ahora'}</div>`;
+    },
+  },
+
+  fgc: {
+    name:'🚈 FGC en vivo', fields:[], live:true,
+    async refresh() {
+      const d = await getJSON('https://dadesobertes.fgc.cat/api/explore/v2.1/catalog/datasets/posicionament-dels-trens/records?limit=100');
+      // ponytail: los nombres de columna del dataset no coinciden con su contenido; se muestra el registro crudo
+      // y, sin id fiable, cada tren se empareja con el marcador anterior más cercano (key: null)
+      moveTrains('fgc', d.results.filter(r => r.geo_point_2d).map(r => ({ line: r.lin, key: null, lat: r.geo_point_2d.lat, lon: r.geo_point_2d.lon, color: '#4cc9f0',
+        popup: Object.entries(r).filter(([k, v]) => k !== 'geo_point_2d' && v && String(v).length < 40).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join('<br>') || 'Tren FGC' })));
+      return `<div class="big">${d.total_count} trenes</div>`;
+    },
+  },
+
+  metrovivo: {
+    name:'🚇 Metro en vivo (posición estimada)', fields:[], live:true,
+    async refresh() {
+      const auth = tmbAuth();
+      if (!this.st) {
+        const f = (await getJSON(`https://api.tmb.cat/v1/transit/linies/metro/estacions?${auth}`)).features.map(f => ({
+          line: f.properties.CODI_LINIA, code: f.properties.CODI_ESTACIO, ordre: f.properties.ORDRE_ESTACIO, name: f.properties.NOM_ESTACIO,
+          color: '#' + f.properties.COLOR_LINIA, ll: [f.geometry.coordinates[1], f.geometry.coordinates[0]] }));
+        this.st = new Map(f.map(s => [`${s.line}-${s.code}`, s]));
+        this.ord = new Map(f.map(s => [`${s.line}#${s.ordre}`, s]));
+      }
+      // iMetro da, por andén, los próximos trenes (id de servicio + segundos que faltan).
+      // Se agrupa por tren; su próxima estación es la de menor tiempo y viene de la anterior en la línea.
+      const trains = new Map();
+      for (const p of await getJSON(`https://api.tmb.cat/v1/imetro/estacions?${auth}`))
+        for (const t of p.propers_trens ?? []) {
+          if (t.codi_servei === 'NOU') continue;   // tren aún sin identificar
+          const k = `${p.codi_linia}-${p.codi_via}-${t.codi_servei}`;
+          (trains.get(k) ?? trains.set(k, []).get(k)).push({ s: t.temps_restant, est: p.codi_estacio, line: t.nom_linia, desti: t.desti_trajecte });
+        }
+      const out = [], perLine = {};
+      for (const [k, stops] of trains) {
+        stops.sort((x, y) => x.s - y.s);
+        const [a, b] = stops, line = k.split('-')[0], A = this.st.get(`${line}-${a.est}`);
+        if (!A || metroHidden(a.line)) continue;
+        let ll = A.ll, tail;
+        const B = b && this.st.get(`${line}-${b.est}`), prev = B && this.ord.get(`${line}#${A.ordre + (B.ordre > A.ordre ? -1 : 1)}`);
+        if (prev) {   // ponytail: línea recta entre estaciones y tramo ≈ tiempo entre sus dos próximas paradas
+          const f = 1 - Math.min(1, a.s / Math.max(30, b.s - a.s));
+          const at = g => [prev.ll[0] + (A.ll[0] - prev.ll[0]) * g, prev.ll[1] + (A.ll[1] - prev.ll[1]) * g];
+          ll = at(f);
+          tail = at(f - 0.6);   // cola inicial: 60 % de tramo hacia la estación anterior
+        }
+        perLine[a.line] = (perLine[a.line] || 0) + 1;
+        out.push({ line: a.line, key: k, lat: ll[0], lon: ll[1], tail, color: A.color,
+                   popup: `<b>${esc(a.line)}</b> → ${esc(a.desti)}<br>Llega a ${esc(A.name)} en ${a.s} s` });
+      }
+      moveTrains('metrovivo', out);
+      return `<div class="big">${out.length} trenes</div><div class="dim">${Object.entries(perLine).sort().map(([l, n]) => `${esc(l)}: ${n}`).join(' · ') || 'Sin metros circulando ahora'}<br>TMB no publica L9 y L10 (automáticas) en iMetro</div>`;
+    },
+  },
+
+  buses: {
+    name:'🚌 Buses TMB en vivo', fields:[], live:true,
+    async refresh() {
+      const flota = (await getJSON(`https://api.tmb.cat/v1/itransit/bus/flota?${tmbAuth()}`)).flota ?? [];
+      // Formato real de 'flota': ubicacio.geometry (GeoJSON), id_bus, servei.{nom_linia, desti_trajecte}, properes_parades
+      const pts = [];
+      for (const v of flota) {
+        const c = v.ubicacio?.geometry?.coordinates;
+        if (!c) continue;
+        const next = v.properes_parades?.[0];
+        pts.push({ key: v.id_bus, lat: c[1], lon: c[0],
+                   tip: `<b>${esc(v.servei?.nom_linia ?? '?')}</b> → ${esc(v.servei?.desti_trajecte ?? '')}` +
+                        (next ? `<br>${esc(next.nom_parada)} en ${Math.round(next.temps_restant / 60)} min` : '') });
+      }
+      if (flota.length && !pts.length) { console.log('[buses] ejemplo de flota:', flota[0]); throw new Error('Formato de flota desconocido: mira la consola (F12)'); }
+      moveBuses('buses', pts);
+      return `<div class="big">${pts.length} buses</div>` + (flota.length ? '' : '<div class="dim">TMB no tiene buses circulando ahora</div>');
+    },
+  },
+
+  nitbus: {
+    name:'🌙 NitBus en vivo (posición estimada, AMB)', fields:[], live:true,
+    async refresh() {
+      if (!location.protocol.startsWith('http')) throw new Error('AMB publica en binario: abre el panel con server.py');
+      // Distancia acumulada de cada recorrido (una vez)
+      this.cum ??= NITBUS.shapes.map(sh => { const c = [0];
+        for (let i = 1; i < sh.length; i++) c.push(c[i - 1] + L.latLng(sh[i - 1]).distanceTo(sh[i])); return c; });
+      const pointAt = (si, d) => {   // punto a d metros sobre el recorrido si
+        const sh = NITBUS.shapes[si], c = this.cum[si];
+        let i = c.findIndex(x => x >= d); if (i <= 0) return sh[Math.max(0, i)];
+        const f = (d - c[i - 1]) / ((c[i] - c[i - 1]) || 1);
+        return [sh[i - 1][0] + (sh[i][0] - sh[i - 1][0]) * f, sh[i - 1][1] + (sh[i][1] - sh[i - 1][1]) * f];
+      };
+      const now = Date.now() / 1000, byVeh = new Map(), perLine = {};
+      for (const r of await getJSON('/proxy/amb')) {
+        const trip = NITBUS.trips[r.t]; if (!trip || !r.v) continue;
+        const [rid, pi, start] = trip, pat = NITBUS.patterns[pi], p = pat.p;
+        const mid = new Date(+r.d.slice(0, 4), +r.d.slice(4, 6) - 1, +r.d.slice(6, 8)).getTime() / 1000;
+        // Retraso = hora prevista en tiempo real − hora del horario, en la primera parada que informe AMB
+        let delay = 0;
+        for (const [seq, t] of r.u) { const k = pat.q ? pat.q.indexOf(seq) : seq; if (p[k]) { delay = t - (mid + start + p[k][0]); break; } }
+        const el = now - delay - (mid + start);   // segundos de recorrido hechos según el horario
+        if (el < 0 || el > p.at(-1)[0]) continue;   // aún no salió o ya terminó
+        const i = p.findIndex(x => x[0] > el), a = p[i - 1], b = p[i];
+        const d = a[1] + (b[1] - a[1]) * ((el - a[0]) / ((b[0] - a[0]) || 1));
+        const prev = byVeh.get(r.v); if (prev && prev.start < start) continue;   // un bus, un viaje: el más antiguo en curso
+        const [line] = NITBUS.routes[rid], [lat, lon] = pointAt(pat.s, d);
+        byVeh.set(r.v, { key: r.v, lat, lon, start, line,
+          tip: `${esc(line)} → ${esc(pat.h)}${Math.abs(delay) >= 60 ? ` · ${delay > 0 ? '+' : ''}${Math.round(delay / 60)} min` : ''}` });
+      }
+      for (const b of byVeh.values()) perLine[b.line] = (perLine[b.line] || 0) + 1;
+      moveBuses('nitbus', [...byVeh.values()]);
+      return `<div class="big">${byVeh.size} buses</div><div class="dim">${Object.entries(perLine).sort((x, y) => x[0].localeCompare(y[0], 'es', { numeric:true })).map(([l, n]) => `${esc(l)}: ${n}`).join(' · ') || 'Sin NitBus circulando ahora'}</div>`;
+    },
+  },
+
+  barcos: {
+    name:'🚢 Barcos (AIS, Pelyr)', fields:[],
+    async refresh(layer) {
+      if (!location.protocol.startsWith('http')) throw new Error('Los barcos pasan por server.py: abre el panel desde http://localhost:8765');
+      map.attributionControl.addAttribution('Barcos: <a href="https://pelyr.com">Pelyr</a> (AIS)');
+      const vs = (await getJSON('/proxy/barcos')).vessels ?? [];
+      const KIND = t => t === 30 ? ['Pesca', '#f4a261'] : t === 31 || t === 32 || t === 52 ? ['Remolcador', '#4cc9f0'] : t === 36 || t === 37 ? ['Recreo', '#c77dff']
+        : t >= 40 && t < 50 ? ['Alta velocidad', '#ffd166'] : t >= 50 && t < 60 ? ['Servicio', '#90e0ef'] : t >= 60 && t < 70 ? ['Pasaje', '#4895ef']
+        : t >= 70 && t < 80 ? ['Carga', '#80ed99'] : t >= 80 && t < 90 ? ['Petrolero', '#ef476f'] : ['Otro', '#adb5bd'];
+      const bearing = map.getBearing?.() ?? 0, tally = {};
+      // Estela: últimas posiciones de cada barco en marcha (una por consulta, ~1 por minuto), cada vez más tenue hacia atrás
+      const hist = this.hist ??= new Map(), alive = new Set(vs.map(v => v.mmsi));
+      for (const k of hist.keys()) if (!alive.has(k)) hist.delete(k);
+      for (const v of vs) {
+        const p = v.position, st = v.static ?? {}; if (!p) continue;
+        const [kind, color] = KIND(st.type), moving = p.sog >= 0.5, s = st.length > 150 ? 1.4 : st.length > 60 ? 1.1 : .85;
+        tally[kind] = (tally[kind] || 0) + 1;
+        if (!moving) hist.delete(v.mmsi);
+        else {
+          const h = hist.get(v.mmsi) ?? hist.set(v.mmsi, []).get(v.mmsi), last = h[h.length - 1];
+          if (!last || last[0] !== p.lat || last[1] !== p.lon) h.push([p.lat, p.lon]);
+          if (h.length > 15) h.shift();
+          for (let i = 1; i < h.length; i++)
+            L.polyline([h[i - 1], h[i]], { color, weight:2, opacity:.15 + .6 * i / h.length, interactive:false }).addTo(layer);
+        }
+        const dir = (p.heading != null && p.heading < 360 ? p.heading : p.cog ?? 0) + bearing;
+        const html = moving
+          ? `<svg width="${12 * s}" height="${18 * s}" viewBox="0 0 12 18" style="transform:rotate(${dir}deg);filter:drop-shadow(0 0 2px #000)"><path d="M6 0C9 4 11 7 11 10V17H1V10C1 7 3 4 6 0Z" fill="${color}" stroke="#000a" stroke-width=".8"/></svg>`
+          : `<svg width="${8 * s}" height="${8 * s}" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3.2" fill="${color}" fill-opacity=".7" stroke="#000a" stroke-width=".8"/></svg>`;   // parado / fondeado
+        const sz = moving ? [12 * s, 18 * s] : [8 * s, 8 * s];
+        L.marker([p.lat, p.lon], { keyboard:false, icon: L.divIcon({ className:'', html, iconSize:sz, iconAnchor:[sz[0] / 2, sz[1] / 2] }) })
+          .bindTooltip(`<b>${esc(st.name || v.mmsi)}</b> · ${kind}<br>${moving ? `${p.sog.toFixed(1)} nudos` : 'Parado'}${st.dest ? ` → ${esc(st.dest)}` : ''}${st.length ? `<br>${st.length} m` : ''}`)
+          .addTo(layer);
+      }
+      return `<div class="big">${vs.length} barcos</div><div class="dim">${Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)}: ${n}`).join(' · ')}</div>`;
+    },
+  },
+
+  aviones: {
+    name:'✈️ Aviones (50 km alrededor)', fields:[], live:true,
+    async refresh() {
+      if (!location.protocol.startsWith('http')) throw new Error('Los aviones pasan por server.py: abre el panel desde http://localhost:8765');
+      const CENTRO = L.latLng(41.39, 2.17);
+      const ac = (d => d.ac ?? d.aircraft ?? [])(await getJSON('/proxy/aviones'))
+        .filter(a => a.lat != null && a.alt_baro !== 'ground' && CENTRO.distanceTo([a.lat, a.lon]) <= 50000);
+      const pts = ac.map(a => {
+        const alt = Math.round((a.alt_baro ?? a.alt_geom ?? 0) * 0.3048), kmh = Math.round((a.gs ?? 0) * 1.852);
+        return { key: a.hex, lat: a.lat, lon: a.lon, track: a.track ?? a.true_heading ?? 0, alt, name: (a.flight ?? '').trim() || a.r || a.hex,
+                 tip: `<b>${esc((a.flight ?? '').trim() || a.hex)}</b> ${esc(a.t ?? '')}<br>${alt.toLocaleString('es-ES')} m · ${kmh} km/h` };
+      });
+      movePlanes(pts);
+      const low = pts.filter(p => p.alt < 3000).sort((a, b) => a.alt - b.alt).slice(0, 8);
+      return `<div class="big">${pts.length} aviones</div>` + (low.length ? `<div class="dim">Por debajo de 3.000 m (entrando/saliendo de El Prat):</div><table>` +
+        low.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${p.alt.toLocaleString('es-ES')} m</td></tr>`).join('') + '</table>' : '');
+    },
+  },
+
+  tmb: {
+    name:'🚌 TMB bus: próximas llegadas', fields:[['tmbAppId','app_id (developer.tmb.cat)'], ['tmbAppKey','app_key'], ['tmbStops','Paradas de bus para iBus (códigos, separados por coma)']],
+    async refresh(layer) {
+      const auth = tmbAuth();
+      // TMB no publica posiciones de bus en vivo: se muestran los tiempos de llegada (iBus) de tus paradas
+      const out = await Promise.all(list(cfg.tmbStops).map(async stop => {
+        try {
+          const r = await getJSON(`https://api.tmb.cat/v1/ibus/stops/${encodeURIComponent(stop)}?${auth}`);
+          const arr = (r.data?.ibus ?? []).map(b => `<tr><td>${esc(b.line)} <span class="dim">→ ${esc(b.destination)}</span></td><td class="n">${esc(b['text-ca'] ?? b['t-in-min'] + ' min')}</td></tr>`).join('');
+          return `<b>Parada ${esc(stop)}</b><table>${arr || '<tr><td class="dim">Sin llegadas</td></tr>'}</table>`;
+        } catch (e) { return `<b>Parada ${esc(stop)}</b> <span class="err">${esc(e.message)}</span>`; }
+      }));
+      return out.join('') || '<span class="dim">Añade paradas de bus en Configuración.</span>';
+    },
+  },
+
+  endolla: {
+    name:'🔌 Recarga eléctrica (Endolla)', fields:[],
+    async refresh(layer) {
+      const base = 'https://opendata-ajuntament.barcelona.cat/data/dataset/';
+      this.locs ??= (await getJSON(base+'8cdafa08-d378-4bf1-aad4-fafffe815940/resource/9febc26f-d6a7-45f2-8f73-f529ba4da930/download')).locations;
+      const st = (await getJSON(base+'a2bd4c83-d024-4d78-8436-040ef996cf7f/resource/ada4c823-9566-477d-9362-7b15e7d38189/download')).locations;
+      if (!st.length) throw new Error('El Ayuntamiento no publica el estado ahora mismo (se mantiene el último)');
+      const status = new Map(st.map(l => [l.id, l.stations.flatMap(s => s.ports.map(p => p.port_status?.[0]?.status))]));
+      let free = 0, used = 0, broken = 0;
+      for (const l of this.locs) {
+        const ports = status.get(l.id) ?? [], f = ports.filter(s => s === 'AVAILABLE').length, u = ports.filter(s => s === 'IN_USE').length;
+        free += f; used += u; broken += ports.length - f - u;
+        dot(l.coordinates.latitude, l.coordinates.longitude, f ? '#80ed99' : u ? '#f4a261' : '#555', 5)
+          .bindPopup(`<b>${esc(l.address?.address_string)}</b><br>${f} libres · ${u} en uso · ${ports.length - f - u} sin servicio`).addTo(layer);
+      }
+      return `<div class="big">${free} libres</div><div class="dim">${used} en uso · ${broken} sin servicio · ${this.locs.length} puntos</div>`;
+    },
+  },
+
+  aire: {
+    name:'🌫 Calidad del aire', fields:[],
+    async refresh(layer) {
+      const rows = await getJSON("https://analisi.transparenciacatalunya.cat/resource/tasf-thgu.json?municipi=Barcelona&$order=data%20DESC&$limit=300");
+      const st = new Map();   // estación → { lat, lon, contaminante → [valor, hora] }
+      for (const r of rows) {
+        const s = st.get(r.nom_estacio) ?? st.set(r.nom_estacio, { lat:+r.latitud, lon:+r.longitud, v:{} }).get(r.nom_estacio);
+        if (s.v[r.contaminant]) continue;   // ya tenemos el día más reciente
+        for (let h = 24; h >= 1; h--) { const val = r['h' + String(h).padStart(2, '0')];
+          if (val != null) { s.v[r.contaminant] = [val, `${r.data.slice(0, 10)} ${h}h`]; break; } }
+      }
+      const no2c = v => v == null ? '#555' : v < 40 ? '#2a9d8f' : v < 90 ? '#f4a261' : '#d62828';
+      let html = '<table>';
+      for (const [name, s] of st) {
+        const no2 = s.v.NO2?.[0];
+        dot(s.lat, s.lon, no2c(no2 && +no2), 9).bindPopup(`<b>${esc(name)}</b><br>` +
+          Object.entries(s.v).map(([k, [v, t]]) => `${esc(k)}: ${esc(v)} µg/m³ <span class="dim">(${esc(t)})</span>`).join('<br>')).addTo(layer);
+        html += `<tr><td>${esc(name.replace(/^Barcelona \((.*)\)$/, '$1'))}</td><td class="n">NO₂ ${esc(no2 ?? '–')}</td><td class="n">PM10 ${esc(s.v.PM10?.[0] ?? '–')}</td></tr>`;
+      }
+      const latest = [...st.values()].flatMap(s => Object.values(s.v).map(x => x[1])).sort().pop();
+      return html + `</table><div class="dim">Último dato: ${esc(latest ?? '?')} (la Generalitat publica con algún día de retraso)</div>`;
+    },
+  },
+
+  tiempo: {
+    name:'☀ Tiempo', fields:[],
+    async refresh() {
+      const d = await getJSON('https://api.open-meteo.com/v1/forecast?latitude=41.39&longitude=2.17&timezone=Europe%2FMadrid&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1');
+      const c = d.current, dl = d.daily, ico = wxIcon(c.weather_code);
+      weatherBox.hidden = false;
+      weatherBox.innerHTML = `<div class="wx-main">${ico} ${Math.round(c.temperature_2m)}°</div>` +
+        `<div class="dim">${Math.round(dl.temperature_2m_min[0])}° / ${Math.round(dl.temperature_2m_max[0])}° · 💧${dl.precipitation_probability_max[0]}%<br>` +
+        `Viento ${Math.round(c.wind_speed_10m)} km/h · Humedad ${c.relative_humidity_2m}%</div>`;
+      return `<div class="big">${ico} ${c.temperature_2m} °C</div><div class="dim">Sensación ${c.apparent_temperature} °C · Humedad ${c.relative_humidity_2m}% · Viento ${c.wind_speed_10m} km/h · Lluvia ${c.precipitation} mm<br>Hoy ${dl.temperature_2m_min[0]}–${dl.temperature_2m_max[0]} °C · Prob. lluvia ${dl.precipitation_probability_max[0]}%</div>`;
+    },
+  },
+};
+
+const layers = {};
+map.on('moveend resize', () => { refreshAll(false, 'lineas'); refreshAll(false, 'localidades'); });
+map.on('click', () => focus && setFocus(null));   // tocar el mapa quita el foco   // las etiquetas dependen de lo que se ve
+// Todas las animaciones van en un único temporizador con FPS limitados: en modo fondo, pocos (ahorra CPU)
+const FPS = location.search.includes('fondo') ? 6 : 30;
+const anims = new Set();   // funciones que avanzan un paso y devuelven false al terminar
+setInterval(() => { for (const a of anims) if (!a()) anims.delete(a); }, 1000 / FPS);
+const LIVE_MS = 15000;   // los trenes se consultan cada 15 s y se deslizan durante ese tiempo hasta su nueva posición
+const tracks = {};       // servicio → Map(clave del tren → marcador)
+const WORM = 12;         // historial: últimas 12 posiciones ≈ 3 minutos de recorrido
+const SEGS = 6, GAP = 7;   // gusano: cabeza + 6 cuadraditos, uno cada 7 px siguiendo el recorrido
+const sq = (c, size, head) => L.divIcon({ className:'', iconSize:[size, size], html:
+  `<div style="width:${size}px;height:${size}px;box-sizing:border-box;border-radius:2px;background:${c};border:${head ? '1px solid #fff' : '0'}"></div>` });
+function layoutWorm(m) {   // coloca los cuadraditos a GAP px uno de otro, hacia atrás por el recorrido
+  const pts = [...m.trail, m.getLatLng()].map(p => map.latLngToLayerPoint(p));
+  let i = pts.length - 1, cur = pts[i];
+  for (const b of m.body) {
+    let need = GAP, placed = false;
+    while (i > 0) {
+      const d = cur.distanceTo(pts[i - 1]);
+      if (d >= need) { cur = cur.add(pts[i - 1].subtract(cur).multiplyBy(need / d)); placed = true; break; }
+      need -= d; cur = pts[--i];
+    }
+    placed ? b.setLatLng(map.layerPointToLatLng(cur)).setOpacity(1) : b.setOpacity(0);   // sin recorrido suficiente: oculto
+  }
+}
+map.on('zoomend', () => Object.values(tracks).forEach(t => t.forEach(layoutWorm)));
+function moveTrains(id, trains) {
+  trains = trains.filter(t => trainShown(t.line ?? ''));
+  const old = tracks[id] ??= new Map(), seen = new Set();
+  for (const t of trains) {
+    if (t.key == null) {   // sin id: el marcador libre más cercano a menos de 2 km
+      let bd = 2000;
+      for (const [k, m] of old) { const d = !seen.has(k) && m.getLatLng().distanceTo([t.lat, t.lon]); if (d !== false && d < bd) { bd = d; t.key = k; } }
+      t.key ??= crypto.randomUUID();
+    }
+    const m = old.get(t.key);
+    if (m) { m.trail.push(m.getLatLng()); m.trail.splice(0, m.trail.length - WORM); glide(m, [t.lat, t.lon]); }
+    else {
+      const m = L.marker([t.lat, t.lon], { icon: sq(t.color, 7, true), zIndexOffset: 1000 }).addTo(layers[id]);   // cabeza con borde blanco
+      m.trail = t.tail ? [L.latLng(t.tail)] : [];   // sin historial aún: arranca con la cola que dé el servicio
+      m.body = Array.from({ length: SEGS }, (_, k) => L.marker([t.lat, t.lon], { icon: sq(t.color, 5 - (k >> 1), false), interactive:false, keyboard:false, opacity:0 }).addTo(layers[id]));
+      old.set(t.key, m); layoutWorm(m);
+    }
+    old.get(t.key).bindPopup(t.popup);
+    seen.add(t.key);
+  }
+  for (const [k, m] of old) if (!seen.has(k)) { anims.delete(m.anim); layers[id].removeLayer(m); m.body.forEach(b => layers[id].removeLayer(b)); old.delete(k); }
+}
+function glide(m, [lat, lon]) {
+  const from = m.getLatLng(), t0 = performance.now();
+  anims.delete(m.anim);
+  m.anim = () => {
+    const f = Math.min(1, (performance.now() - t0) / LIVE_MS);
+    m.setLatLng([from.lat + (lat - from.lat) * f, from.lng + (lon - from.lng) * f]);
+    layoutWorm(m);
+    return f < 1;
+  };
+  anims.add(m.anim);
+}
+// Buses: píxeles en canvas (cientos de puntos), cada grupo animado en un único bucle
+const busSets = {}, busRenderer = L.canvas({ padding:.5 });
+function moveBuses(id, pts, color = '#fff') {
+  if (focus) pts = [];   // con foco en una línea, sin buses
+  const set = busSets[id] ??= { map: new Map() }, seen = new Set(), t0 = performance.now();
+  for (const p of pts) {
+    let m = set.map.get(p.key);
+    if (m) { m.from = m.getLatLng(); m.to = L.latLng(p.lat, p.lon); }
+    else {
+      m = L.circleMarker([p.lat, p.lon], { renderer:busRenderer, radius:1.5, stroke:false, fillColor:color, fillOpacity:.95 }).addTo(layers[id]);
+      m.from = m.to = m.getLatLng(); set.map.set(p.key, m);
+    }
+    m.bindTooltip(p.tip);
+    seen.add(p.key);
+  }
+  for (const [k, m] of set.map) if (!seen.has(k)) { layers[id].removeLayer(m); set.map.delete(k); }
+  anims.delete(set.anim);
+  set.anim = () => {
+    const f = Math.min(1, (performance.now() - t0) / LIVE_MS);
+    for (const m of set.map.values()) m.setLatLng([m.from.lat + (m.to.lat - m.from.lat) * f, m.from.lng + (m.to.lng - m.from.lng) * f]);
+    return f < 1;
+  };
+  anims.add(set.anim);
+}
+
+// Aviones: icono orientado según su rumbo (más el giro del mapa), deslizándose entre lecturas
+const planes = new Map();
+const planeHTML = '<div class="plane"><svg viewBox="0 0 24 24" width="16" height="16"><path fill="#ffd166" stroke="#000a" stroke-width=".8" d="M12 1.5c.8 0 1.3 1 1.3 2.2V9l7.7 4.6v2l-7.7-2.3v4.9l2.3 1.8v1.6L12 20.8l-3.6.8V20l2.3-1.8v-4.9L3 15.6v-2L10.7 9V3.7c0-1.2.5-2.2 1.3-2.2z"/></svg></div>';
+function movePlanes(pts) {
+  const seen = new Set(), t0 = performance.now(), bearing = map.getBearing?.() ?? 0;
+  for (const p of pts) {
+    let m = planes.get(p.key);
+    if (m) { m.from = m.getLatLng(); m.to = L.latLng(p.lat, p.lon); }
+    else {
+      m = L.marker([p.lat, p.lon], { icon: L.divIcon({ className:'', html: planeHTML, iconSize:[16, 16] }), keyboard:false }).addTo(layers.aviones);
+      m.from = m.to = m.getLatLng(); planes.set(p.key, m);
+    }
+    const el = m.getElement()?.firstChild; if (el) el.style.transform = `rotate(${p.track + bearing}deg)`;
+    m.bindTooltip(p.tip);
+    seen.add(p.key);
+  }
+  for (const [k, m] of planes) if (!seen.has(k)) { layers.aviones.removeLayer(m); planes.delete(k); }
+  anims.delete(movePlanes.anim);
+  movePlanes.anim = () => {
+    const f = Math.min(1, (performance.now() - t0) / LIVE_MS);
+    for (const m of planes.values()) m.setLatLng([m.from.lat + (m.to.lat - m.from.lat) * f, m.from.lng + (m.to.lng - m.from.lng) * f]);
+    return f < 1;
+  };
+  anims.add(movePlanes.anim);
+}
+
+function buildPanels() {
+  document.getElementById('panels').innerHTML = Object.entries(SERVICES).filter(([id]) => cfg.on[id])
+    .map(([id, s]) => `<section><h2>${s.name}<small id="t-${id}"></small></h2><div id="p-${id}" class="dim">Cargando…</div></section>`).join('');
+  if (!cfg.on.tiempo) weatherBox.hidden = true;
+  for (const id in SERVICES) {
+    layers[id] ??= L.layerGroup();
+    cfg.on[id] ? layers[id].addTo(map) : layers[id].remove();
+  }
+}
+async function refreshAll(live, only) {
+  await Promise.all(Object.entries(SERVICES).filter(([id, s]) => cfg.on[id] && !!s.live === live && (!only || id === only)).map(async ([id, s]) => {
+    const fresh = L.layerGroup();
+    try {
+      const html = await s.refresh(fresh);
+      if (!cfg.on[id]) return;   // desactivado mientras cargaba
+      if (!live) { layers[id].clearLayers(); fresh.eachLayer(l => layers[id].addLayer(l)); }
+      document.getElementById('p-' + id).innerHTML = html;
+      document.getElementById('t-' + id).textContent = new Date().toLocaleTimeString('es-ES', { hour:'2-digit', minute:'2-digit', second: live ? '2-digit' : undefined });
+    } catch (e) {
+      const p = document.getElementById('p-' + id);
+      if (p) p.innerHTML = `<span class="err">⚠ ${esc(e.message)}</span>`;
+    }
+  }));
+}
+
+// Configuración
+const dlg = document.getElementById('cfg'), form = document.getElementById('cfgForm');
+document.getElementById('cfgBtn').onclick = () => {
+  document.getElementById('cfgServices').innerHTML = Object.entries(SERVICES).map(([id, s]) =>
+    `<fieldset><legend><label><input type="checkbox" name="on-${id}" ${cfg.on[id] ? 'checked' : ''}> ${s.name}</label></legend>` +
+    s.fields.map(([k, label]) => `<label>${esc(label)} <input type="text" name="${k}" value="${esc(cfg[k])}" autocomplete="off"></label>`).join('') +
+    `</fieldset>`).join('');
+  form.refresh.value = cfg.refresh;
+  form.theme.innerHTML = Object.entries(THEMES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
+  form.theme.value = cfg.theme;
+  form.wallpaper.disabled = true;   // se habilita si el servidor responde
+  if (location.protocol.startsWith('http'))
+    getJSON('/wallpaper').then(r => { form.wallpaper.checked = form.wallpaper.defaultChecked = r.on; form.wallpaper.disabled = false; }).catch(() => {});
+  dlg.showModal();
+};
+dlg.addEventListener('close', () => {
+  if (dlg.returnValue !== 'ok') return;
+  for (const id in SERVICES) cfg.on[id] = form['on-' + id].checked;
+  for (const s of Object.values(SERVICES)) for (const [k] of s.fields) cfg[k] = form[k].value.trim();
+  cfg.refresh = Math.max(15, +form.refresh.value || 60);
+  cfg.theme = form.theme.value; applyTheme();
+  if (!form.wallpaper.disabled && form.wallpaper.checked !== form.wallpaper.defaultChecked)
+    fetch('/wallpaper', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ on: form.wallpaper.checked }) });
+  localStorage.setItem('bcn-cfg', JSON.stringify(cfg));
+  buildPanels(); schedule();
+});
+
+let timer, liveTimer;
+function schedule() {
+  clearInterval(timer); clearInterval(liveTimer);
+  refreshAll(false); refreshAll(true);
+  timer = setInterval(() => refreshAll(false), cfg.refresh * 1000);
+  liveTimer = setInterval(() => refreshAll(true), LIVE_MS);
+}
+document.getElementById('panels').addEventListener('click', e => {
+  const b = e.target.closest('.mline'); if (!b) return;
+  const l = b.dataset.line, h = cfg.metroHidden;
+  h.includes(l) ? h.splice(h.indexOf(l), 1) : h.push(l);
+  localStorage.setItem('bcn-cfg', JSON.stringify(cfg));
+  refreshAll(false, 'metro'); refreshAll(true, 'metrovivo'); refreshAll(false, 'lineas');
+});
+const panelBtn = document.getElementById('panelBtn');
+function setPanel(hidden) {
+  document.body.classList.toggle('nopanel', hidden);
+  panelBtn.textContent = hidden ? '☰' : '✕';
+  localStorage.setItem('bcn-panel-hidden', hidden ? '1' : '');
+  map.invalidateSize();
+}
+panelBtn.onclick = () => setPanel(!document.body.classList.contains('nopanel'));
+// Candado: congela zoom y desplazamiento del mapa (los puntos siguen respondiendo a clics)
+const lockBtn = document.getElementById('lockBtn');
+function setLock(locked) {
+  for (const h of ['dragging', 'scrollWheelZoom', 'doubleClickZoom', 'touchZoom', 'boxZoom', 'keyboard']) map[h]?.[locked ? 'disable' : 'enable']();
+  lockBtn.textContent = locked ? '🔒' : '🔓';
+  lockBtn.classList.toggle('on', locked);
+  localStorage.setItem('bcn-map-locked', locked ? '1' : '');
+}
+lockBtn.onclick = () => setLock(!lockBtn.classList.contains('on'));
+setLock(!!localStorage.getItem('bcn-map-locked'));
+setPanel(location.search.includes('fondo') || !!localStorage.getItem('bcn-panel-hidden'));   // como fondo arranca sin panel
+// Claves de TMB: si no están en Configuración, las da server.py (no viven en el código)
+(location.protocol.startsWith('http') ? getJSON('/claves').catch(() => ({})) : Promise.resolve({})).then(k => {
+  for (const f of ['tmbAppId', 'tmbAppKey']) cfg[f] ||= k[f] ?? '';
+  buildPanels(); schedule();
+});
+</script>
+</body>
+</html>
