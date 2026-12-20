@@ -90,3 +90,7 @@ Sin claves, el panel funciona igual, pero sin las capas de TMB (metro en vivo, b
 ## Datos y atribuciones
 
 Mapa base © Esri. Vía de alta velocidad © colaboradores de OpenStreetMap (ODbL). Datos de transporte de Renfe, FGC, TMB y AMB como datos abiertos. Barcos: Pelyr (AIS). Aviones: adsb.fi.
+
+## Licencia
+
+Código bajo licencia [MIT](LICENSE). Los datos de terceros (mapa base, OpenStreetMap, transporte, AIS, ADS-B) siguen sus propias licencias y condiciones de uso.
